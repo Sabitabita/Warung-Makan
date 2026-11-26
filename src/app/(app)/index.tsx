@@ -1,3 +1,4 @@
+import { useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -25,6 +26,7 @@ export interface CatatanMakanan {
 
 export default function WarungHomeScreen() {
   const { user, signOut } = useAuth();
+  const router = useRouter();
 
   const [items, setItems] = useState<CatatanMakanan[]>([]);
   const [title, setTitle] = useState("");
@@ -228,6 +230,28 @@ export default function WarungHomeScreen() {
         </TouchableOpacity>
       </View>
 
+      {/* Modul Navigasi: Staff, Cabang, Inventory */}
+      <View style={styles.moduleRow}>
+        <TouchableOpacity
+          style={[styles.moduleBtn, { backgroundColor: "#8e44ad" }]}
+          onPress={() => router.push("/(app)/staff")}
+        >
+          <Text style={styles.moduleBtnText}>👥 Staff</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.moduleBtn, { backgroundColor: "#ff8c00" }]}
+          onPress={() => router.push("/(app)/branches")}
+        >
+          <Text style={styles.moduleBtnText}>🏪 Cabang</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.moduleBtn, { backgroundColor: "#2980b9" }]}
+          onPress={() => router.push("/(app)/inventory")}
+        >
+          <Text style={styles.moduleBtnText}>📦 Inventory</Text>
+        </TouchableOpacity>
+      </View>
+
       <View style={styles.formCard}>
         <Text style={styles.sectionTitle}>Catat Menu / Bahan Makanan</Text>
         <TextInput
@@ -327,7 +351,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#fff",
     borderRadius: 12,
     padding: 14,
-    marginBottom: 14,
+    marginBottom: 12,
     elevation: 2,
   },
   userInfo: { flex: 1, marginRight: 10 },
@@ -343,6 +367,23 @@ const styles = StyleSheet.create({
   },
   disabledBtn: { opacity: 0.65 },
   signOutText: { color: "#fff", fontWeight: "bold", fontSize: 13 },
+  moduleRow: {
+    flexDirection: "row",
+    gap: 8,
+    marginBottom: 12,
+  },
+  moduleBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 8,
+    alignItems: "center",
+    elevation: 1,
+  },
+  moduleBtnText: {
+    color: "#fff",
+    fontWeight: "bold",
+    fontSize: 13,
+  },
   formCard: {
     backgroundColor: "#fff",
     borderRadius: 12,

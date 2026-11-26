@@ -1,3 +1,4 @@
+import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -6,11 +7,13 @@ import {
   SafeAreaView,
   StyleSheet,
   Text,
+  TouchableOpacity,
   View,
 } from "react-native";
 import { getStafWarung, StafWarung } from "../../services/warungApi";
 
 export default function StaffScreen() {
+  const router = useRouter();
   const [staf, setStaf] = useState<StafWarung[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -29,6 +32,14 @@ export default function StaffScreen() {
     muatData();
   }, []);
 
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/(app)");
+    }
+  };
+
   if (loading)
     return (
       <ActivityIndicator size="large" color="#8e44ad" style={{ flex: 1 }} />
@@ -37,6 +48,12 @@ export default function StaffScreen() {
 
   return (
     <SafeAreaView style={styles.container}>
+      <View style={styles.topBar}>
+        <TouchableOpacity style={styles.backBtn} onPress={handleBack}>
+          <Text style={styles.backText}>← Kembali</Text>
+        </TouchableOpacity>
+      </View>
+
       <FlatList
         data={staf}
         keyExtractor={(item) => item.login.uuid}
@@ -64,6 +81,16 @@ export default function StaffScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#f4f6f8", padding: 16 },
+  topBar: { flexDirection: "row", alignItems: "center", marginBottom: 10 },
+  backBtn: {
+    backgroundColor: "#fff",
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#ddd",
+  },
+  backText: { color: "#2c3e50", fontWeight: "bold", fontSize: 13 },
   error: { color: "red", padding: 20, textAlign: "center" },
   card: {
     flexDirection: "row",

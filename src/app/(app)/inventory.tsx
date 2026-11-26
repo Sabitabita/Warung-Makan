@@ -2,6 +2,7 @@ import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Image,
   StyleSheet,
@@ -11,14 +12,19 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { useAuth } from "../../../contexts/AuthContext";
+import { supabase } from "../../../lib/supabase";
 import { BahanWarung, getStokWarung } from "../../services/warungApi";
 
 export default function InventoryScreen() {
   const router = useRouter();
+  const { user } = useAuth();
+
   const [barang, setBarang] = useState<BahanWarung[]>([]);
   const [cari, setCari] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [addingName, setAddingName] = useState<string | null>(null);
 
   const muatStok = async (keyword: string = "") => {
     try {
@@ -43,6 +49,45 @@ export default function InventoryScreen() {
       router.back();
     } else {
       router.replace("/(app)");
+    }
+  };
+
+  const handleTambahKeMissions = async (item: BahanWarung) => {
+    if (!user) {
+      Alert.alert("Belum Login", "Silakan login terlebih dahulu.");
+      return;
+    }
+
+    const namaBahan = item.strIngredient.trim();
+    if (!namaBahan || addingName === namaBahan) return;
+
+    setAddingName(namaBahan);
+    try {
+      const { error: insertError } = await supabase.from("missions").insert([
+        {
+          title: `Stok Bahan: ${namaBahan}`,
+          reward_points: 10,
+          user_id: user.id,
+        },
+      ]);
+
+      if (insertError) {
+        Alert.alert("Gagal Menambahkan ke Mission", insertError.message);
+        return;
+      }
+
+      Alert.alert(
+        "Berhasil Ditambahkan",
+        `"${namaBahan}" sudah masuk ke daftar catatan/mission.`,
+        [
+          { text: "Tetap di Inventory", style: "cancel" },
+          { text: "Lihat di Utama", onPress: () => router.replace("/(app)") },
+        ],
+      );
+    } catch (err) {
+      Alert.alert("Kesalahan Sistem", String(err));
+    } finally {
+      setAddingName(null);
     }
   };
 
@@ -94,6 +139,8 @@ export default function InventoryScreen() {
           }
           renderItem={({ item }) => {
             const cleanName = encodeURIComponent(item.strIngredient.trim());
+            const isAdding = addingName === item.strIngredient.trim();
+
             return (
               <View style={styles.card}>
                 <Image
@@ -111,6 +158,22 @@ export default function InventoryScreen() {
                   <Text style={styles.code}>
                     Kode Barang: #{item.idIngredient}
                   </Text>
+                  <TouchableOpacity
+                    style={[
+                      styles.addMissionBtn,
+                      isAdding && styles.disabledBtn,
+                    ]}
+                    onPress={() => handleTambahKeMissions(item)}
+                    disabled={isAdding}
+                  >
+                    {isAdding ? (
+                      <ActivityIndicator size="small" color="#fff" />
+                    ) : (
+                      <Text style={styles.addMissionText}>
+                        + Tambah ke Mission
+                      </Text>
+                    )}
+                  </TouchableOpacity>
                 </View>
               </View>
             );
@@ -171,4 +234,14 @@ const styles = StyleSheet.create({
   title: { fontSize: 15, fontWeight: "bold", color: "#2c3e50" },
   sub: { fontSize: 12, color: "#666", marginVertical: 2 },
   code: { fontSize: 11, color: "#2980b9", fontWeight: "600" },
+  addMissionBtn: {
+    marginTop: 8,
+    backgroundColor: "#ff8c00",
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    borderRadius: 6,
+    alignSelf: "flex-start",
+  },
+  addMissionText: { color: "#fff", fontSize: 12, fontWeight: "bold" },
+  disabledBtn: { opacity: 0.6 },
 });
