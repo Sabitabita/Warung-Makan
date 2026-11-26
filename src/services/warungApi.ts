@@ -21,12 +21,17 @@ export interface BahanWarung {
 }
 
 // --- 2. FUNGSI INTI API (.then(), .resolve(), .reject() & Pre-built Async fetch) ---
-function ambilDataRealApi<T>(url: string, extractor?: (json: any) => T): Promise<T> {
+function ambilDataRealApi<T>(
+  url: string,
+  extractor?: (json: any) => T,
+): Promise<T> {
   return new Promise((resolve, reject) => {
     fetch(url) // Pre-built async function
       .then((response) => {
         if (!response.ok) {
-          reject(`Gagal mengambil data dari server (Status: ${response.status})`);
+          reject(
+            `Gagal mengambil data dari server (Status: ${response.status})`,
+          );
           return;
         }
         return response.json();
@@ -51,7 +56,7 @@ function ambilDataRealApi<T>(url: string, extractor?: (json: any) => T): Promise
 // Modul Cabang (/branches): Mengambil data Kecamatan Asli di Kota Malang (Kode 3573)
 export async function getCabangWarung(): Promise<CabangWarung[]> {
   return await ambilDataRealApi<CabangWarung[]>(
-    "https://www.emsifa.com/api-wilayah-indonesia/api/districts/3573.json"
+    "https://www.emsifa.com/api-wilayah-indonesia/api/districts/3573.json",
   );
 }
 
@@ -59,20 +64,22 @@ export async function getCabangWarung(): Promise<CabangWarung[]> {
 export async function getStafWarung(): Promise<StafWarung[]> {
   return await ambilDataRealApi<StafWarung[]>(
     "https://randomuser.me/api/?results=8",
-    (json) => json.results
+    (json) => json.results,
   );
 }
 
 // Modul Stok & Inventori (/inventory): Mengambil data bahan pangan & sembako asli dari TheMealDB
-export async function getStokWarung(keyword: string = ""): Promise<BahanWarung[]> {
+export async function getStokWarung(
+  keyword: string = "",
+): Promise<BahanWarung[]> {
   return await ambilDataRealApi<BahanWarung[]>(
     "https://www.themealdb.com/api/json/v1/1/list.php?i=list",
     (json) => {
       const daftar: BahanWarung[] = (json.meals || []).slice(0, 40);
       if (!keyword.trim()) return daftar;
       return daftar.filter((item) =>
-        item.strIngredient.toLowerCase().includes(keyword.toLowerCase())
+        item.strIngredient.toLowerCase().includes(keyword.toLowerCase()),
       );
-    }
+    },
   );
 }

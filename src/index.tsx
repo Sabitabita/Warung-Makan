@@ -50,7 +50,16 @@ export default function HomeScreen() {
             <Text style={styles.menuButtonText}>📦 Modul Stok & Inventori</Text>
             <Text style={styles.menuButtonSub}>Kontrol Stok & Persediaan Barang</Text>
           </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.menuButton, { backgroundColor: '#ff8c00' }]}
+            onPress={() => router.push('/baru')}
+          >
+            <Text style={styles.menuButtonText}> Halaman Baru</Text>
+            <Text style={styles.menuButtonSub}>Data Nama Email Baru</Text>
+          </TouchableOpacity>
         </View>
+
       )}
     </SafeAreaView>
   );

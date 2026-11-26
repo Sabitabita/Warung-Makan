@@ -1,19 +1,50 @@
-import { Stack } from 'expo-router';
+import { Slot, useRouter, useSegments } from "expo-router";
+import { useEffect } from "react";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { AuthProvider, useAuth } from "../../contexts/AuthContext";
+
+function ProtectedNavigator() {
+  const { user, isLoading } = useAuth();
+  const segments = useSegments();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (isLoading) return;
+
+    const currentGroup = segments[0] as string | undefined;
+    const inAuthGroup = currentGroup === "(auth)";
+
+    if (!user && !inAuthGroup) {
+      router.replace("/(auth)/login");
+    } else if (user && inAuthGroup) {
+      router.replace("/(app)");
+    }
+  }, [user, isLoading, segments, router]);
+
+  if (isLoading) {
+    return (
+      <View style={styles.loader}>
+        <ActivityIndicator size="large" color="#ff8c00" />
+      </View>
+    );
+  }
+
+  return <Slot />;
+}
 
 export default function RootLayout() {
   return (
-    <Stack
-      screenOptions={{
-        headerStyle: { backgroundColor: '#333' },
-        headerTintColor: '#fff',
-        headerTitleStyle: { fontWeight: 'bold' },
-      }}
-    >
-      <Stack.Screen name="index" options={{ title: 'Beranda Utama', headerShown: false }} />
-      <Stack.Screen name="branches" options={{ title: 'Modul Cabang', headerShown: false }} />
-      <Stack.Screen name="staff" options={{ title: 'Modul Staf & Karyawan', headerShown: false }} />
-      <Stack.Screen name="inventory" options={{ title: 'Modul Stok & Inventori', headerShown: false }} />
-      <Stack.Screen name="demo" options={{ title: 'Modul Demo', headerShown: false }} />
-    </Stack>
+    <AuthProvider>
+      <ProtectedNavigator />
+    </AuthProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  loader: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: "#f4f6f8",
+  },
+});
