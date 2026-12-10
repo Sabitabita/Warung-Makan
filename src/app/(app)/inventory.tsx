@@ -1,3 +1,4 @@
+import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import {
@@ -74,6 +75,14 @@ export default function InventoryScreen() {
       if (insertError) {
         Alert.alert("Gagal Menambahkan ke Mission", insertError.message);
         return;
+      }
+
+      try {
+        await Haptics.notificationAsync(
+          Haptics.NotificationFeedbackType.Success,
+        );
+      } catch {
+        // Abaikan jika perangkat tidak mendukung haptics
       }
 
       Alert.alert(

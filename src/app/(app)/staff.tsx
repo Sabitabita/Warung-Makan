@@ -4,12 +4,12 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
-  SafeAreaView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { getStafWarung, StafWarung } from "../../services/warungApi";
 
 export default function StaffScreen() {
@@ -21,6 +21,8 @@ export default function StaffScreen() {
   useEffect(() => {
     const muatData = async () => {
       try {
+        setLoading(true);
+        setError(null);
         const data = await getStafWarung();
         setStaf(data);
       } catch (err) {
@@ -40,12 +42,6 @@ export default function StaffScreen() {
     }
   };
 
-  if (loading)
-    return (
-      <ActivityIndicator size="large" color="#8e44ad" style={{ flex: 1 }} />
-    );
-  if (error) return <Text style={styles.error}>{error}</Text>;
-
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.topBar}>
@@ -54,27 +50,33 @@ export default function StaffScreen() {
         </TouchableOpacity>
       </View>
 
-      <FlatList
-        data={staf}
-        keyExtractor={(item) => item.login.uuid}
-        renderItem={({ item, index }) => (
-          <View style={styles.card}>
-            <Image
-              source={{ uri: item.picture.medium }}
-              style={styles.avatar}
-            />
-            <View style={{ marginLeft: 12, flex: 1 }}>
-              <Text style={styles.name}>
-                {item.name.first} {item.name.last}
-              </Text>
-              <Text style={styles.role}>
-                {index % 2 === 0 ? "Kasir Operasional" : "Staf Gudang & Stok"}
-              </Text>
-              <Text style={styles.phone}>📞 {item.phone}</Text>
+      {loading ? (
+        <ActivityIndicator size="large" color="#8e44ad" style={{ flex: 1 }} />
+      ) : error ? (
+        <Text style={styles.error}>{error}</Text>
+      ) : (
+        <FlatList
+          data={staf}
+          keyExtractor={(item) => item.login.uuid}
+          renderItem={({ item, index }) => (
+            <View style={styles.card}>
+              <Image
+                source={{ uri: item.picture.medium }}
+                style={styles.avatar}
+              />
+              <View style={{ marginLeft: 12, flex: 1 }}>
+                <Text style={styles.name}>
+                  {item.name.first} {item.name.last}
+                </Text>
+                <Text style={styles.role}>
+                  {index % 2 === 0 ? "Kasir Operasional" : "Staf Gudang & Stok"}
+                </Text>
+                <Text style={styles.phone}>📞 {item.phone}</Text>
+              </View>
             </View>
-          </View>
-        )}
-      />
+          )}
+        />
+      )}
     </SafeAreaView>
   );
 }

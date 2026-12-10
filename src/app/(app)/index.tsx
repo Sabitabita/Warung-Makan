@@ -1,3 +1,10 @@
+import {
+  BarcodeScanningResult,
+  CameraType,
+  CameraView,
+  useCameraPermissions,
+} from "expo-camera";
+import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -35,6 +42,28 @@ export default function WarungHomeScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+
+  const [permission, requestPermission] = useCameraPermissions();
+  const [facing, setFacing] = useState<CameraType>("back");
+  const [payingItem, setPayingItem] = useState<CatatanMakanan | null>(null);
+  const [scannedData, setScannedData] = useState<string | null>(null);
+  const [processingPayment, setProcessingPayment] = useState(false);
+
+  const triggerSuccessHaptic = async () => {
+    try {
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch {
+      // Abaikan jika perangkat tidak mendukung haptics
+    }
+  };
+
+  const triggerDeleteHaptic = async () => {
+    try {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    } catch {
+      // Abaikan jika perangkat tidak mendukung haptics
+    }
+  };
 
   const fetchItems = useCallback(
     async (isPullToRefresh = false) => {
@@ -135,6 +164,8 @@ export default function WarungHomeScreen() {
           ),
         );
       }
+
+      await triggerSuccessHaptic();
     } catch (err) {
       setItems(prevItems);
       Alert.alert("Kesalahan Sistem", String(err));
@@ -165,10 +196,74 @@ export default function WarungHomeScreen() {
       if (error) {
         setItems(prevItems);
         Alert.alert("Gagal Memperbarui Status", error.message);
+        return;
       }
+
+      await triggerSuccessHaptic();
     } catch (err) {
       setItems(prevItems);
       Alert.alert("Kesalahan Sistem", String(err));
+    }
+  };
+
+  const handleOpenQrisScanner = async (item: CatatanMakanan) => {
+    if (!permission) return;
+    if (!permission.granted) {
+      const res = await requestPermission();
+      if (!res.granted) {
+        Alert.alert(
+          "Izin Kamera Ditolak",
+          "Aktifkan izin kamera untuk memindai QRIS pembayaran pelanggan.",
+        );
+        return;
+      }
+    }
+    setScannedData(null);
+    setPayingItem(item);
+  };
+
+  const handleBarcodeScanned = (result: BarcodeScanningResult) => {
+    if (!payingItem || scannedData || processingPayment) return;
+    setScannedData(result.data);
+  };
+
+  const handleConfirmQrisPayment = async () => {
+    if (!payingItem || !user || processingPayment) return;
+    setProcessingPayment(true);
+    const targetItem = payingItem;
+    const prevItems = items;
+
+    setItems((prev) =>
+      prev.map((row) =>
+        row.id === targetItem.id ? { ...row, status: "completed" } : row,
+      ),
+    );
+
+    try {
+      const { error } = await supabase
+        .from("missions")
+        .update({ status: "completed" })
+        .eq("id", targetItem.id)
+        .eq("user_id", user.id);
+
+      if (error) {
+        setItems(prevItems);
+        Alert.alert("Gagal Menyelesaikan Pembayaran", error.message);
+        return;
+      }
+
+      await triggerSuccessHaptic();
+      setPayingItem(null);
+      setScannedData(null);
+      Alert.alert(
+        "Pembayaran QRIS Berhasil",
+        `Pesanan "${targetItem.title}" ditandai Selesai.`,
+      );
+    } catch (err) {
+      setItems(prevItems);
+      Alert.alert("Kesalahan Sistem", String(err));
+    } finally {
+      setProcessingPayment(false);
     }
   };
 
@@ -187,7 +282,10 @@ export default function WarungHomeScreen() {
       if (error) {
         setItems(prevItems);
         Alert.alert("Gagal Menghapus Data", error.message);
+        return;
       }
+
+      await triggerDeleteHaptic();
     } catch (err) {
       setItems(prevItems);
       Alert.alert("Kesalahan Sistem", String(err));
@@ -205,6 +303,101 @@ export default function WarungHomeScreen() {
       setSigningOut(false);
     }
   };
+
+  if (payingItem) {
+    if (!permission) {
+      return (
+        <SafeAreaView style={styles.cameraContainer}>
+          <Text style={styles.cameraStatus}>Memeriksa izin kamera...</Text>
+        </SafeAreaView>
+      );
+    }
+
+    if (!permission.granted) {
+      return (
+        <SafeAreaView style={styles.cameraContainer}>
+          <Text style={styles.cameraStatus}>
+            Izin kamera diperlukan untuk scan QRIS pembayaran
+          </Text>
+          <TouchableOpacity style={styles.payBtn} onPress={requestPermission}>
+            <Text style={styles.btnText}>Izinkan Kamera</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.cancelCameraBtn}
+            onPress={() => {
+              setPayingItem(null);
+              setScannedData(null);
+            }}
+          >
+            <Text style={styles.cancelCameraText}>Batal</Text>
+          </TouchableOpacity>
+        </SafeAreaView>
+      );
+    }
+
+    return (
+      <SafeAreaView style={styles.cameraContainer}>
+        <View style={styles.scannerHeader}>
+          <Text style={styles.scannerTitle}>
+            Scan QRIS: {payingItem.title} ({payingItem.reward_points} porsi)
+          </Text>
+        </View>
+
+        <CameraView
+          style={{ flex: 1 }}
+          facing={facing}
+          barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
+          onBarcodeScanned={scannedData ? undefined : handleBarcodeScanned}
+        />
+
+        <View style={styles.scannerFooter}>
+          <Text style={styles.scannedText} numberOfLines={2}>
+            {scannedData
+              ? `QRIS Terbaca: ${scannedData}`
+              : "Arahkan kamera ke kode QRIS pembayaran pelanggan..."}
+          </Text>
+
+          <View style={styles.scannerActions}>
+            <TouchableOpacity
+              style={styles.controlBtn}
+              onPress={() => {
+                setPayingItem(null);
+                setScannedData(null);
+              }}
+              disabled={processingPayment}
+            >
+              <Text style={styles.btnText}>Batal</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.controlBtn}
+              onPress={() =>
+                setFacing((prev) => (prev === "back" ? "front" : "back"))
+              }
+              disabled={processingPayment}
+            >
+              <Text style={styles.btnText}>Ganti Kamera</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.confirmPayBtn,
+                (!scannedData || processingPayment) && styles.disabledBtn,
+              ]}
+              onPress={handleConfirmQrisPayment}
+              disabled={!scannedData || processingPayment}
+            >
+              {processingPayment ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Text style={styles.btnText}>Selesai Bayar</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   const callsign = user?.user_metadata?.callsign ?? "Staf Warung";
 
@@ -230,7 +423,6 @@ export default function WarungHomeScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* Modul Navigasi: Staff, Cabang, Inventory */}
       <View style={styles.moduleRow}>
         <TouchableOpacity
           style={[styles.moduleBtn, { backgroundColor: "#8e44ad" }]}
@@ -328,12 +520,23 @@ export default function WarungHomeScreen() {
                   {item.reward_points} porsi
                 </Text>
               </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.deleteBtn}
-                onPress={() => handleDeleteItem(item.id)}
-              >
-                <Text style={styles.deleteText}>Hapus</Text>
-              </TouchableOpacity>
+
+              <View style={styles.itemActions}>
+                {item.status === "pending" && (
+                  <TouchableOpacity
+                    style={styles.payBtn}
+                    onPress={() => handleOpenQrisScanner(item)}
+                  >
+                    <Text style={styles.payText}>Bayar</Text>
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity
+                  style={styles.deleteBtn}
+                  onPress={() => handleDeleteItem(item.id)}
+                >
+                  <Text style={styles.deleteText}>Hapus</Text>
+                </TouchableOpacity>
+              </View>
             </View>
           )}
         />
@@ -430,10 +633,18 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     elevation: 1,
   },
-  itemContent: { flex: 1, marginRight: 10 },
+  itemContent: { flex: 1, marginRight: 8 },
   itemTitle: { fontSize: 15, fontWeight: "600", color: "#222" },
   completedTitle: { textDecorationLine: "line-through", color: "#888" },
   itemMeta: { fontSize: 12, color: "#666", marginTop: 3 },
+  itemActions: { flexDirection: "row", alignItems: "center", gap: 6 },
+  payBtn: {
+    backgroundColor: "#27ae60",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 6,
+  },
+  payText: { color: "#fff", fontSize: 12, fontWeight: "700" },
   deleteBtn: {
     backgroundColor: "#fdecea",
     paddingHorizontal: 10,
@@ -441,4 +652,48 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   deleteText: { color: "#c0392b", fontSize: 12, fontWeight: "700" },
+  cameraContainer: { flex: 1, backgroundColor: "#000" },
+  cameraStatus: {
+    color: "#fff",
+    fontSize: 15,
+    textAlign: "center",
+    marginTop: 40,
+    paddingHorizontal: 20,
+  },
+  cancelCameraBtn: { alignSelf: "center", marginTop: 12, padding: 8 },
+  cancelCameraText: { color: "#ddd", fontSize: 13 },
+  scannerHeader: {
+    backgroundColor: "#111",
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  scannerTitle: { color: "#fff", fontSize: 14, fontWeight: "bold" },
+  scannerFooter: {
+    backgroundColor: "#111",
+    padding: 14,
+    gap: 10,
+  },
+  scannedText: { color: "#e2e8f0", fontSize: 12 },
+  scannerActions: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  controlBtn: {
+    backgroundColor: "#334155",
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    borderRadius: 8,
+    alignItems: "center",
+    flex: 1,
+  },
+  confirmPayBtn: {
+    backgroundColor: "#27ae60",
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    borderRadius: 8,
+    alignItems: "center",
+    flex: 1.2,
+  },
+  btnText: { color: "#fff", fontWeight: "bold", fontSize: 12 },
 });
