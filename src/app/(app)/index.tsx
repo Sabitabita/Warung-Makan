@@ -442,6 +442,12 @@ export default function WarungHomeScreen() {
         >
           <Text style={styles.moduleBtnText}>📦 Inventory</Text>
         </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.moduleBtn, { backgroundColor: "#16a085" }]}
+          onPress={() => router.push("/(app)/document" as never)}
+        >
+          <Text style={styles.moduleBtnText}>📄 Dokumen</Text>
+        </TouchableOpacity>
       </View>
 
       <View style={styles.formCard}>
