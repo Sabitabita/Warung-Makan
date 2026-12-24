@@ -622,6 +622,12 @@ export default function WarungHomeScreen() {
         >
           <Text style={styles.moduleBtnText}>Push</Text>
         </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.moduleBtn, { backgroundColor: "#34495e" }]}
+          onPress={() => router.push("/(app)/document" as never)}
+        >
+          <Text style={styles.moduleBtnText}>Dokumen</Text>
+        </TouchableOpacity>
       </View>
 
       <View style={styles.notifCard}>
@@ -811,9 +817,10 @@ const styles = StyleSheet.create({
   },
   disabledBtn: { opacity: 0.65 },
   signOutText: { color: "#fff", fontWeight: "bold", fontSize: 13 },
-  moduleRow: { flexDirection: "row", gap: 8, marginBottom: 12 },
+  moduleRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
   moduleBtn: {
-    flex: 1,
+    flexGrow: 1,
+    minWidth: 68,
     paddingVertical: 10,
     borderRadius: 8,
     alignItems: "center",
