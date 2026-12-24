@@ -1,50 +1,94 @@
-import { Slot, useRouter, useSegments } from "expo-router";
-import { useEffect } from "react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import {
+  configureNotificationHandler,
+  extractTargetScreen,
+} from "@/services/notificationService";
+import * as Notifications from "expo-notifications";
+import { Stack, usePathname, useRouter, useSegments } from "expo-router";
+import { useEffect, useRef } from "react";
 import { AuthProvider, useAuth } from "../../contexts/AuthContext";
 
-function ProtectedNavigator() {
-  const { user, isLoading } = useAuth();
-  const segments = useSegments();
+configureNotificationHandler();
+
+function RootNavigator() {
+  const { user } = useAuth();
   const router = useRouter();
+  const segments = useSegments();
+  const pathname = usePathname();
+
+  const receivedSub = useRef<Notifications.EventSubscription | null>(null);
+  const responseSub = useRef<Notifications.EventSubscription | null>(null);
+  const handledColdStart = useRef(false);
+  const pendingScreen = useRef<string | null>(null);
 
   useEffect(() => {
-    if (isLoading) return;
+    const navigateTarget = (data: unknown) => {
+      const target = extractTargetScreen(data);
+      if (!target) return;
+      if (!user) {
+        pendingScreen.current = target;
+        return;
+      }
+      if (target !== pathname) {
+        router.push(target as never);
+      }
+    };
 
-    const currentGroup = segments[0] as string | undefined;
-    const inAuthGroup = currentGroup === "(auth)";
+    receivedSub.current = Notifications.addNotificationReceivedListener(
+      (notification) => {
+        console.log("Foreground notif:", notification.request.content);
+      },
+    );
+
+    responseSub.current =
+      Notifications.addNotificationResponseReceivedListener((response) => {
+        navigateTarget(response.notification.request.content.data);
+      });
+
+    if (!handledColdStart.current) {
+      handledColdStart.current = true;
+      Notifications.getLastNotificationResponseAsync().then((response) => {
+        if (!response) return;
+        navigateTarget(response.notification.request.content.data);
+      });
+    }
+
+    return () => {
+      receivedSub.current?.remove();
+      responseSub.current?.remove();
+    };
+  }, [router, pathname, user]);
+
+  useEffect(() => {
+    const inAuthGroup = segments[0] === "(auth)";
 
     if (!user && !inAuthGroup) {
-      router.replace("/(auth)/login");
-    } else if (user && inAuthGroup) {
-      router.replace("/(app)");
+      router.replace("/(auth)/login" as never);
+      return;
     }
-  }, [user, isLoading, segments, router]);
 
-  if (isLoading) {
-    return (
-      <View style={styles.loader}>
-        <ActivityIndicator size="large" color="#ff8c00" />
-      </View>
-    );
-  }
+    if (user && inAuthGroup) {
+      const target = pendingScreen.current ?? "/(app)";
+      pendingScreen.current = null;
+      router.replace(target as never);
+      return;
+    }
 
-  return <Slot />;
+    if (user && pendingScreen.current) {
+      const target = pendingScreen.current;
+      pendingScreen.current = null;
+      if (target !== pathname) {
+        router.push(target as never);
+      }
+    }
+  }, [user, segments, pathname, router]);
+
+  return <Stack screenOptions={{ headerShown: false }} />;
 }
 
 export default function RootLayout() {
   return (
     <AuthProvider>
-      <ProtectedNavigator />
+      <RootNavigator />
     </AuthProvider>
   );
 }
-
-const styles = StyleSheet.create({
-  loader: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    backgroundColor: "#f4f6f8",
-  },
-});

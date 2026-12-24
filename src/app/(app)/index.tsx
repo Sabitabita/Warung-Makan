@@ -1,12 +1,20 @@
 import {
+  cancelOrderCookAlert,
+  clearAllReminders,
+  scheduleCookDeadlineAlert,
+  scheduleInstantWarungAlert,
+} from "@/services/notificationService";
+import {
   BarcodeScanningResult,
   CameraType,
   CameraView,
   useCameraPermissions,
 } from "expo-camera";
+import * as DocumentPicker from "expo-document-picker";
 import * as Haptics from "expo-haptics";
+import * as Notifications from "expo-notifications";
 import { useRouter } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -31,11 +39,14 @@ export interface CatatanMakanan {
   created_at: string;
 }
 
+type FilterStatus = "all" | "pending" | "completed";
+
 export default function WarungHomeScreen() {
   const { user, signOut } = useAuth();
   const router = useRouter();
 
   const [items, setItems] = useState<CatatanMakanan[]>([]);
+  const [filter, setFilter] = useState<FilterStatus>("all");
   const [title, setTitle] = useState("");
   const [porsi, setPorsi] = useState("10");
   const [loading, setLoading] = useState(true);
@@ -43,10 +54,16 @@ export default function WarungHomeScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
+  const [cookAlarmIds, setCookAlarmIds] = useState<Record<string, string>>({});
+  const [notifBusy, setNotifBusy] = useState(false);
+
   const [permission, requestPermission] = useCameraPermissions();
   const [facing, setFacing] = useState<CameraType>("back");
   const [payingItem, setPayingItem] = useState<CatatanMakanan | null>(null);
   const [scannedData, setScannedData] = useState<string | null>(null);
+  const [notaDoc, setNotaDoc] =
+    useState<DocumentPicker.DocumentPickerAsset | null>(null);
+  const [pickingNota, setPickingNota] = useState(false);
   const [processingPayment, setProcessingPayment] = useState(false);
 
   const triggerSuccessHaptic = async () => {
@@ -67,7 +84,11 @@ export default function WarungHomeScreen() {
 
   const fetchItems = useCallback(
     async (isPullToRefresh = false) => {
-      if (!user) return;
+      if (!user) {
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
       if (isPullToRefresh) {
         setRefreshing(true);
       } else {
@@ -106,8 +127,84 @@ export default function WarungHomeScreen() {
     }
   }, [user, fetchItems]);
 
+  const filteredItems = useMemo(() => {
+    if (filter === "all") return items;
+    return items.filter((item) => item.status === filter);
+  }, [items, filter]);
+
+  const antreanCount = useMemo(
+    () => items.filter((item) => item.status === "pending").length,
+    [items],
+  );
+
+  const activeAlarmCount = Object.keys(cookAlarmIds).length;
+
+  const ensureNotifPermission = async (): Promise<boolean> => {
+    const { status } = await Notifications.getPermissionsAsync();
+    if (status === "granted") return true;
+    const req = await Notifications.requestPermissionsAsync();
+    if (req.status !== "granted") {
+      Alert.alert("Izin Ditolak", "Aktifkan izin notifikasi terlebih dahulu.");
+      return false;
+    }
+    return true;
+  };
+
+  const cancelAlarmForOrder = async (orderId: string, showAlert = true) => {
+    const alarmId = cookAlarmIds[orderId];
+    if (!alarmId) return;
+    try {
+      await cancelOrderCookAlert(alarmId);
+      if (showAlert) {
+        Alert.alert("Alarm Dibatalkan", "Alarm tenggat masak 15 detik dibatalkan.");
+      }
+    } finally {
+      setCookAlarmIds((prev) => {
+        const next = { ...prev };
+        delete next[orderId];
+        return next;
+      });
+    }
+  };
+
+  const handleInstantNotif = async () => {
+    if (notifBusy) return;
+    setNotifBusy(true);
+    try {
+      if (!(await ensureNotifPermission())) return;
+      await scheduleInstantWarungAlert(
+        "Pesanan Warung Baru",
+        `Ada ${antreanCount} antrean pesanan aktif.`,
+        "/(app)",
+      );
+      await triggerSuccessHaptic();
+    } catch (err) {
+      Alert.alert("Gagal Kirim Notif", String(err));
+    } finally {
+      setNotifBusy(false);
+    }
+  };
+
+  const handleClearAllNotifs = async () => {
+    if (notifBusy) return;
+    setNotifBusy(true);
+    try {
+      await clearAllReminders();
+      setCookAlarmIds({});
+    } catch (err) {
+      Alert.alert("Gagal Membersihkan", String(err));
+    } finally {
+      setNotifBusy(false);
+    }
+  };
+
   const handleAddItem = async () => {
-    if (submitting || !user) return;
+    if (submitting) return;
+    if (!user) {
+      Alert.alert("Belum Login", "Silakan login dulu untuk menyimpan menu.");
+      router.replace("/(auth)/login" as never);
+      return;
+    }
 
     const cleanTitle = title.trim();
     const parsedPorsi = Number.parseInt(porsi, 10);
@@ -180,6 +277,10 @@ export default function WarungHomeScreen() {
       item.status === "pending" ? "completed" : "pending";
     const prevItems = items;
 
+    if (nextStatus === "completed") {
+      await cancelAlarmForOrder(item.id, false);
+    }
+
     setItems((prev) =>
       prev.map((row) =>
         row.id === item.id ? { ...row, status: nextStatus } : row,
@@ -219,7 +320,28 @@ export default function WarungHomeScreen() {
       }
     }
     setScannedData(null);
+    setNotaDoc(null);
     setPayingItem(item);
+  };
+
+  const handlePickNota = async () => {
+    if (pickingNota || processingPayment) return;
+    setPickingNota(true);
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: "*/*",
+        copyToCacheDirectory: true,
+      });
+
+      if (result.canceled || !result.assets?.length) return;
+
+      setNotaDoc(result.assets[0]);
+      await triggerSuccessHaptic();
+    } catch (err) {
+      Alert.alert("Gagal Memilih Nota", String(err));
+    } finally {
+      setPickingNota(false);
+    }
   };
 
   const handleBarcodeScanned = (result: BarcodeScanningResult) => {
@@ -232,17 +354,22 @@ export default function WarungHomeScreen() {
     setProcessingPayment(true);
     const targetItem = payingItem;
     const prevItems = items;
+    const updatedTitle = notaDoc
+      ? `${targetItem.title} [Nota: ${notaDoc.name}]`
+      : targetItem.title;
 
     setItems((prev) =>
       prev.map((row) =>
-        row.id === targetItem.id ? { ...row, status: "completed" } : row,
+        row.id === targetItem.id
+          ? { ...row, title: updatedTitle, status: "completed" }
+          : row,
       ),
     );
 
     try {
       const { error } = await supabase
         .from("missions")
-        .update({ status: "completed" })
+        .update({ title: updatedTitle, status: "completed" })
         .eq("id", targetItem.id)
         .eq("user_id", user.id);
 
@@ -252,12 +379,31 @@ export default function WarungHomeScreen() {
         return;
       }
 
+      let alarmScheduled = false;
+      try {
+        if (await ensureNotifPermission()) {
+          const alarmId = await scheduleCookDeadlineAlert(
+            targetItem.id,
+            targetItem.title,
+            15,
+            "/(app)",
+          );
+          setCookAlarmIds((prev) => ({ ...prev, [targetItem.id]: alarmId }));
+          alarmScheduled = true;
+        }
+      } catch {
+        // Abaikan jika gagal menjadwalkan alarm
+      }
+
       await triggerSuccessHaptic();
       setPayingItem(null);
       setScannedData(null);
+      setNotaDoc(null);
       Alert.alert(
         "Pembayaran QRIS Berhasil",
-        `Pesanan "${targetItem.title}" ditandai Selesai.`,
+        alarmScheduled
+          ? `Pesanan "${targetItem.title}" dibayar. Alarm tenggat masak 15 detik aktif!`
+          : `Pesanan "${targetItem.title}" ditandai Selesai.`,
       );
     } catch (err) {
       setItems(prevItems);
@@ -269,6 +415,8 @@ export default function WarungHomeScreen() {
 
   const handleDeleteItem = async (id: string) => {
     if (!user) return;
+    await cancelAlarmForOrder(id, false);
+
     const prevItems = items;
     setItems((prev) => prev.filter((row) => row.id !== id));
 
@@ -297,6 +445,7 @@ export default function WarungHomeScreen() {
     setSigningOut(true);
     try {
       await signOut();
+      router.replace("/(auth)/login" as never);
     } catch (err) {
       Alert.alert("Gagal Sign Out", String(err));
     } finally {
@@ -327,6 +476,7 @@ export default function WarungHomeScreen() {
             onPress={() => {
               setPayingItem(null);
               setScannedData(null);
+              setNotaDoc(null);
             }}
           >
             <Text style={styles.cancelCameraText}>Batal</Text>
@@ -357,12 +507,36 @@ export default function WarungHomeScreen() {
               : "Arahkan kamera ke kode QRIS pembayaran pelanggan..."}
           </Text>
 
+          <View style={styles.notaRow}>
+            <TouchableOpacity
+              style={[
+                styles.notaBtn,
+                (pickingNota || processingPayment) && styles.disabledBtn,
+              ]}
+              onPress={handlePickNota}
+              disabled={pickingNota || processingPayment}
+            >
+              {pickingNota ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Text style={styles.btnText}>
+                  {notaDoc ? "Ganti Nota" : "Pilih Nota"}
+                </Text>
+              )}
+            </TouchableOpacity>
+
+            <Text style={styles.notaText} numberOfLines={1}>
+              {notaDoc ? `Nota: ${notaDoc.name}` : "Belum ada nota dilampirkan"}
+            </Text>
+          </View>
+
           <View style={styles.scannerActions}>
             <TouchableOpacity
               style={styles.controlBtn}
               onPress={() => {
                 setPayingItem(null);
                 setScannedData(null);
+                setNotaDoc(null);
               }}
               disabled={processingPayment}
             >
@@ -407,7 +581,7 @@ export default function WarungHomeScreen() {
         <View style={styles.userInfo}>
           <Text style={styles.headerTitle}>Warung Makan</Text>
           <Text style={styles.userMeta} numberOfLines={1}>
-            {callsign} • {user?.email}
+            {callsign} • {user?.email ?? "Belum login"}
           </Text>
         </View>
         <TouchableOpacity
@@ -426,22 +600,51 @@ export default function WarungHomeScreen() {
       <View style={styles.moduleRow}>
         <TouchableOpacity
           style={[styles.moduleBtn, { backgroundColor: "#8e44ad" }]}
-          onPress={() => router.push("/(app)/staff")}
+          onPress={() => router.push("/(app)/staff" as never)}
         >
-          <Text style={styles.moduleBtnText}>👥 Staff</Text>
+          <Text style={styles.moduleBtnText}>Staff</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.moduleBtn, { backgroundColor: "#ff8c00" }]}
-          onPress={() => router.push("/(app)/branches")}
+          onPress={() => router.push("/(app)/branches" as never)}
         >
-          <Text style={styles.moduleBtnText}>🏪 Cabang</Text>
+          <Text style={styles.moduleBtnText}>Cabang</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.moduleBtn, { backgroundColor: "#2980b9" }]}
-          onPress={() => router.push("/(app)/inventory")}
+          onPress={() => router.push("/(app)/inventory" as never)}
         >
-          <Text style={styles.moduleBtnText}>📦 Inventory</Text>
+          <Text style={styles.moduleBtnText}>Inventory</Text>
         </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.moduleBtn, { backgroundColor: "#16a085" }]}
+          onPress={() => router.push("/(app)/push" as never)}
+        >
+          <Text style={styles.moduleBtnText}>Push</Text>
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.notifCard}>
+        <Text style={styles.sectionTitle}>Notifikasi & Alarm Masak (15d)</Text>
+        <View style={styles.notifRow}>
+          <TouchableOpacity
+            style={[styles.notifBtn, { backgroundColor: "#2c3e50" }]}
+            onPress={handleInstantNotif}
+            disabled={notifBusy}
+          >
+            <Text style={styles.notifBtnText}>Notif Instan</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.notifBtn, { backgroundColor: "#7f8c8d" }]}
+            onPress={handleClearAllNotifs}
+            disabled={notifBusy}
+          >
+            <Text style={styles.notifBtnText}>Bersihkan Alarm</Text>
+          </TouchableOpacity>
+        </View>
+        <Text style={styles.notifHint} numberOfLines={1}>
+          Alarm tenggat masak 15d aktif: {activeAlarmCount} pesanan
+        </Text>
       </View>
 
       <View style={styles.formCard}>
@@ -476,9 +679,38 @@ export default function WarungHomeScreen() {
         </View>
       </View>
 
-      <Text style={styles.sectionTitle}>
-        Daftar Catatan Warung (Akun Aktif)
-      </Text>
+      <View style={styles.queueHeader}>
+        <Text style={styles.sectionTitle}>
+          Antrean / Pesanan Warung ({antreanCount} aktif)
+        </Text>
+        <View style={styles.filterRow}>
+          {(
+            [
+              { key: "all", label: "Semua" },
+              { key: "pending", label: "Antrean" },
+              { key: "completed", label: "Selesai" },
+            ] as const
+          ).map((tab) => (
+            <TouchableOpacity
+              key={tab.key}
+              style={[
+                styles.filterBtn,
+                filter === tab.key && styles.filterBtnActive,
+              ]}
+              onPress={() => setFilter(tab.key)}
+            >
+              <Text
+                style={[
+                  styles.filterText,
+                  filter === tab.key && styles.filterTextActive,
+                ]}
+              >
+                {tab.label}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
 
       {loading ? (
         <View style={styles.centerBox}>
@@ -486,7 +718,7 @@ export default function WarungHomeScreen() {
         </View>
       ) : (
         <FlatList
-          data={items}
+          data={filteredItems}
           keyExtractor={(item) => item.id}
           refreshControl={
             <RefreshControl
@@ -497,7 +729,7 @@ export default function WarungHomeScreen() {
           ListEmptyComponent={
             <View style={styles.emptyBox}>
               <Text style={styles.emptyText}>
-                Belum ada catatan makanan untuk akun ini.
+                Belum ada catatan makanan untuk filter ini.
               </Text>
             </View>
           }
@@ -518,10 +750,19 @@ export default function WarungHomeScreen() {
                 <Text style={styles.itemMeta}>
                   {item.status === "completed" ? "Selesai" : "Diproses"} •{" "}
                   {item.reward_points} porsi
+                  {cookAlarmIds[item.id] ? " • Alarm 15d aktif" : ""}
                 </Text>
               </TouchableOpacity>
 
               <View style={styles.itemActions}>
+                {cookAlarmIds[item.id] && (
+                  <TouchableOpacity
+                    style={styles.alarmBtn}
+                    onPress={() => cancelAlarmForOrder(item.id, true)}
+                  >
+                    <Text style={styles.alarmText}>Batal 15d</Text>
+                  </TouchableOpacity>
+                )}
                 {item.status === "pending" && (
                   <TouchableOpacity
                     style={styles.payBtn}
@@ -570,11 +811,7 @@ const styles = StyleSheet.create({
   },
   disabledBtn: { opacity: 0.65 },
   signOutText: { color: "#fff", fontWeight: "bold", fontSize: 13 },
-  moduleRow: {
-    flexDirection: "row",
-    gap: 8,
-    marginBottom: 12,
-  },
+  moduleRow: { flexDirection: "row", gap: 8, marginBottom: 12 },
   moduleBtn: {
     flex: 1,
     paddingVertical: 10,
@@ -582,16 +819,28 @@ const styles = StyleSheet.create({
     alignItems: "center",
     elevation: 1,
   },
-  moduleBtnText: {
-    color: "#fff",
-    fontWeight: "bold",
-    fontSize: 13,
+  moduleBtnText: { color: "#fff", fontWeight: "bold", fontSize: 12 },
+  notifCard: {
+    backgroundColor: "#fff",
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 12,
+    elevation: 2,
   },
+  notifRow: { flexDirection: "row", gap: 8 },
+  notifBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 8,
+    alignItems: "center",
+  },
+  notifBtnText: { color: "#fff", fontWeight: "bold", fontSize: 12 },
+  notifHint: { fontSize: 11, color: "#666", marginTop: 6 },
   formCard: {
     backgroundColor: "#fff",
     borderRadius: 12,
     padding: 14,
-    marginBottom: 16,
+    marginBottom: 12,
     elevation: 2,
   },
   sectionTitle: {
@@ -620,6 +869,17 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   addBtnText: { color: "#fff", fontWeight: "bold", fontSize: 14 },
+  queueHeader: { marginBottom: 8 },
+  filterRow: { flexDirection: "row", gap: 6 },
+  filterBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: "#e2e8f0",
+  },
+  filterBtnActive: { backgroundColor: "#2c3e50" },
+  filterText: { fontSize: 12, fontWeight: "600", color: "#334155" },
+  filterTextActive: { color: "#fff" },
   centerBox: { flex: 1, justifyContent: "center", alignItems: "center" },
   emptyBox: { padding: 24, alignItems: "center" },
   emptyText: { color: "#777", fontSize: 13 },
@@ -638,6 +898,13 @@ const styles = StyleSheet.create({
   completedTitle: { textDecorationLine: "line-through", color: "#888" },
   itemMeta: { fontSize: 12, color: "#666", marginTop: 3 },
   itemActions: { flexDirection: "row", alignItems: "center", gap: 6 },
+  alarmBtn: {
+    backgroundColor: "#fef3c7",
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 6,
+  },
+  alarmText: { color: "#b45309", fontSize: 11, fontWeight: "700" },
   payBtn: {
     backgroundColor: "#27ae60",
     paddingHorizontal: 10,
@@ -668,12 +935,18 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   scannerTitle: { color: "#fff", fontSize: 14, fontWeight: "bold" },
-  scannerFooter: {
-    backgroundColor: "#111",
-    padding: 14,
-    gap: 10,
-  },
+  scannerFooter: { backgroundColor: "#111", padding: 14, gap: 10 },
   scannedText: { color: "#e2e8f0", fontSize: 12 },
+  notaRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  notaBtn: {
+    backgroundColor: "#2980b9",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    minWidth: 96,
+    alignItems: "center",
+  },
+  notaText: { flex: 1, color: "#cbd5e1", fontSize: 12 },
   scannerActions: {
     flexDirection: "row",
     justifyContent: "space-between",
